@@ -135,5 +135,67 @@ describe CarrierWave::Storage::Fog do
         end
       end
     end
+
+    describe "#blank?" do
+      subject(:file) { CarrierWave::Storage::Fog::File.new(nil, nil, path) }
+
+      context "with a path" do
+        let(:path) { "uploads/test.jpg" }
+
+        it "does not query remote storage" do
+          expect(file).not_to receive(:file)
+
+          expect(file).not_to be_blank
+        end
+      end
+
+      context "without a path" do
+        let(:path) { nil }
+
+        it "is blank" do
+          expect(file).to be_blank
+        end
+      end
+    end
+
+    describe "#exists?" do
+      subject(:file) { CarrierWave::Storage::Fog::File.new(nil, nil, "uploads/test.jpg") }
+
+      it "does not query remote storage" do
+        expect(file).not_to receive(:file)
+
+        expect(file).to exist
+      end
+    end
+
+    describe "#empty?" do
+      subject(:file) { CarrierWave::Storage::Fog::File.new(nil, nil, "uploads/test.jpg") }
+
+      it "does not query remote storage when the remote size is unknown" do
+        expect(file).not_to receive(:file)
+
+        expect(file).not_to be_empty
+      end
+    end
+
+    describe "#content_type" do
+      subject(:file) { CarrierWave::Storage::Fog::File.new(nil, nil, "uploads/test.jpg") }
+
+      it "does not query remote storage" do
+        expect(file).not_to receive(:file)
+
+        expect(file.content_type).to be_nil
+      end
+    end
+
+    describe "#size" do
+      subject(:file) { CarrierWave::Storage::Fog::File.new(nil, nil, "uploads/test.jpg") }
+
+      it "does not query remote storage when the remote size is unknown" do
+        expect(file).not_to receive(:file)
+
+        expect(file.size).to eq(0)
+      end
+    end
   end
 end
