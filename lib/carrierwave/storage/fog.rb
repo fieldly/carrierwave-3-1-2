@@ -186,7 +186,7 @@ module CarrierWave
         # [Hash] attributes from file
         #
         def attributes
-          file.attributes
+          file&.attributes || {}
         end
 
         ##
@@ -233,7 +233,7 @@ module CarrierWave
         # [String] value of content-type
         #
         def content_type
-          @content_type || file.try(:content_type)
+          @content_type || @file.try(:content_type)
         end
 
         ##
@@ -257,7 +257,7 @@ module CarrierWave
         def delete
           # avoid a get by just using local reference
           directory.files.new(:key => path).destroy.tap do |result|
-            @file = nil if result
+            @file = @path = nil if result
           end
         end
 
@@ -277,7 +277,7 @@ module CarrierWave
         end
 
         def initialize(uploader, base, path)
-          @uploader, @base, @path, @content_type = uploader, base, path, nil
+          @uploader, @base, @path, @content_type, @content_length = uploader, base, path, nil, nil
         end
 
         ##
@@ -287,6 +287,8 @@ module CarrierWave
         #
         # [String] contents of file
         def read
+          return if blank?
+
           file_body = file&.body
 
           return if file_body.nil?
@@ -308,7 +310,35 @@ module CarrierWave
         # [Integer] size of file body
         #
         def size
-          file.nil? ? 0 : file.content_length
+          return 0 if blank?
+          return @content_length if @content_length
+          return @file.content_length if @file&.content_length
+
+          if @file&.attributes&.key?(:body)
+            body = @file.attributes[:body]
+            return body.bytesize if body.respond_to?(:bytesize)
+            return body.size if body.respond_to?(:size)
+          end
+
+          file_body = read if @uploader && @base
+          return file_body.bytesize if file_body.respond_to?(:bytesize)
+          return file_body.size if file_body.respond_to?(:size)
+
+          0
+        end
+
+        ##
+        # Check whether this object has enough local information to represent a remote file.
+        #
+        # ActiveSupport#present? calls #blank?, and Object#blank? falls back to
+        # #empty? when it exists. Presence checks should not hit remote storage.
+        #
+        # === Returns
+        #
+        # [Boolean] true if there is no remote path
+        #
+        def blank?
+          path.to_s.empty?
         end
 
         ##
@@ -317,17 +347,25 @@ module CarrierWave
         # [Boolean] whether the file is non-existent or empty
         #
         def empty?
-          !exists? || size.zero?
+          return true if blank?
+          return false unless @file
+          return false unless @file.content_length || @file.attributes.key?(:body)
+
+          size.zero?
         end
 
         ##
-        # Check if the file exists on the remote service
+        # Check if this object points at a remote file path.
+        #
+        # This deliberately avoids checking remote existence. For S3-backed Fog
+        # storage, verifying existence requires a HEAD request, which makes
+        # common presence checks unexpectedly expensive.
         #
         # === Returns
         #
-        # [Boolean] true if file exists or false
+        # [Boolean] true if a remote path is present
         def exists?
-          !!file
+          !blank?
         end
 
         ##
@@ -338,10 +376,13 @@ module CarrierWave
         # [Boolean] true on success or raises error
         def store(new_file)
           if new_file.is_a?(self.class)
+            @content_type = new_file.content_type
+            @content_length = new_file.size
             new_file.copy_to(path)
           else
             fog_file = new_file.to_file
             @content_type ||= new_file.content_type
+            @content_length = new_file.size if new_file.respond_to?(:size)
             @file = directory.files.create({
               :body         => fog_file || new_file.read,
               :content_type => @content_type,
@@ -454,8 +495,11 @@ module CarrierWave
         # @return [CarrierWave::Storage::Fog::File] the location where the file will be stored.
         #
         def copy_to(new_path)
-          file.copy(@uploader.fog_directory, new_path, copy_options)
-          CarrierWave::Storage::Fog::File.new(@uploader, @base, new_path)
+          connection.copy_object(@uploader.fog_directory, path, @uploader.fog_directory, new_path, copy_options)
+          self.class.new(@uploader, @base, new_path).tap do |new_file|
+            new_file.content_type = content_type
+            new_file.instance_variable_set(:@content_length, size)
+          end
         end
 
         ##
@@ -468,6 +512,7 @@ module CarrierWave
         # [NilClass] When there's no file, or the file is remotely stored
         #
         def to_file
+          return nil if blank?
           return nil unless file.body.is_a? ::File
 
           if file.body.closed?
@@ -505,14 +550,21 @@ module CarrierWave
         end
 
         ##
-        # lookup file
+        # local reference to file
         #
         # === Returns
         #
-        # [Fog::#{provider}::File] file data from remote service
+        # [Fog::#{provider}::File] file reference
         #
         def file
-          @file ||= directory.files.head(path)
+          return if blank?
+          return @file if @file
+
+          @file = if fog_provider == 'AWS'
+                    directory.files.new(:key => path)
+                  else
+                    directory.files.head(path)
+                  end
         end
 
         def copy_options

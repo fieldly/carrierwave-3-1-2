@@ -691,8 +691,9 @@ shared_examples "Fog storage" do |fog_credentials|
       end
 
       describe '#copy_to' do
-        it "uses Fog's File#copy, instead of Storage#copy_object" do
-          expect(@fog_file.send(:file)).to receive(:copy).with(anything, 'uploads/new_path.jpg', anything).and_call_original
+        it "uses Storage#copy_object without loading file metadata" do
+          expect(@fog_file.send(:directory).files).not_to receive(:head)
+          expect(@storage.connection).to receive(:copy_object).with(anything, anything, anything, 'uploads/new_path.jpg', anything).and_call_original
 
           @fog_file.copy_to('uploads/new_path.jpg')
         end
